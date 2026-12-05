@@ -1,0 +1,183 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+model User {
+  id            String       @id @default(cuid())
+  name          String
+  email         String       @unique
+  phone         String?
+  passwordHash  String?
+  loginProvider String       @default("email") // "email" | "google"
+  role          UserRole     @default(CUSTOMER)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  lastLoginAt   DateTime?
+
+  addresses     Address[]
+  orders        Order[]
+  payments      Payment[]
+  loginEvents   LoginEvent[]
+  auditLogs     AuditLog[]
+}
+
+model LoginEvent {
+  id         String   @id @default(cuid())
+  userId     String
+  method     String   // "email_password" | "email_signup" | "google"
+  ipAddress  String?
+  userAgent  String?
+  loggedInAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, loggedInAt])
+}
+
+model Address {
+  id        String   @id @default(cuid())
+  userId    String
+  fullName  String
+  phone     String
+  line1     String
+  line2     String?
+  city      String
+  state     String
+  pincode   String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Watch {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String
+  referenceNo  String?
+  collection   String   @default("Signature") // e.g., "Tambour", "Dress", "Chronograph"
+  description  String
+  pricePaise   Int
+  stock        Int      @default(1)
+  movement     String   @default("Automatic") // "Automatic" | "Quartz" | "Chronograph"
+  caseMaterial String   @default("Stainless Steel")
+  dialSizeMm   Int      @default(40)
+  strapType    String   @default("Alligator Leather")
+  waterResist  String   @default("50m")
+  images       String[] // Array of image URLs
+  isActive     Boolean  @default(true)
+  isFeatured   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orderItems OrderItem[]
+
+  @@index([isActive, collection])
+}
+
+model Order {
+  id                      String      @id @default(cuid())
+  orderNumber             String      @unique
+  userId                  String
+  status                  OrderStatus @default(PENDING)
+  totalPaise              Int
+  shippingAddressSnapshot Json
+  notes                   String?
+  createdAt               DateTime    @default(now())
+  updatedAt               DateTime    @updatedAt
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items    OrderItem[]
+  payments Payment[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model OrderItem {
+  id                String @id @default(cuid())
+  orderId           String
+  watchId           String
+  watchNameSnapshot String
+  watchImageSnapshot String?
+  unitPricePaise    Int
+  quantity          Int
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  watch Watch @relation(fields: [watchId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  orderId           String
+  userId            String
+  razorpayOrderId   String        @unique
+  razorpayPaymentId String?       @unique
+  razorpaySignature String?
+  amountPaise       Int
+  currency          String        @default("INR")
+  status            PaymentStatus @default(CREATED)
+  method            String?       // "upi" | "card" | "netbanking" | "wallet"
+  paymentDetails    Json?         // Non-sensitive metadata (card last4, network, vpa bank)
+  errorCode         String?
+  errorDescription  String?
+  rawWebhookPayload Json?
+  verifiedAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String   // e.g. "WATCH_CREATED", "PRICE_UPDATED", "ORDER_STATUS_UPDATED", "PAYMENT_CAPTURED"
+  entityType String   // "Watch" | "Order" | "Payment"
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
