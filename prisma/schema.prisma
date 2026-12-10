@@ -15,6 +15,7 @@ enum UserRole {
 
 enum OrderStatus {
   PENDING
+  EXPIRED
   PAID
   PROCESSING
   SHIPPED
@@ -22,6 +23,7 @@ enum OrderStatus {
   CANCELLED
   FAILED
   REFUNDED
+  MANUAL_INTERVENTION
 }
 
 enum PaymentStatus {
@@ -29,6 +31,7 @@ enum PaymentStatus {
   AUTHORIZED
   CAPTURED
   FAILED
+  PARTIALLY_REFUNDED
   REFUNDED
 }
 
@@ -82,21 +85,49 @@ model Address {
   @@index([userId])
 }
 
+model Category {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String   @unique
+  displayOrder Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([isActive, displayOrder])
+}
+
+model Brand {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String   @unique
+  coverImage   String?
+  displayOrder Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([isActive, displayOrder])
+}
+
 model Watch {
   id           String   @id @default(cuid())
   slug         String   @unique
   name         String
+  brand        String   @default("RS Signature")
   referenceNo  String?
-  collection   String   @default("Signature") // e.g., "Tambour", "Dress", "Chronograph"
+  collection   String   @default("Gents") // "Gents" | "Ladies" | "Couple" | "Unisex"
   description  String
-  pricePaise   Int
-  stock        Int      @default(1)
-  movement     String   @default("Automatic") // "Automatic" | "Quartz" | "Chronograph"
+  pricePaise    Int
+  physicalStock Int      @default(1)
+  reservedStock Int      @default(0)
+  movement      String   @default("Automatic") // "Automatic" | "Quartz" | "Chronograph"
   caseMaterial String   @default("Stainless Steel")
   dialSizeMm   Int      @default(40)
   strapType    String   @default("Alligator Leather")
   waterResist  String   @default("50m")
   images       String[] // Array of image URLs
+  displayOrder Int      @default(0)
   isActive     Boolean  @default(true)
   isFeatured   Boolean  @default(false)
   createdAt    DateTime @default(now())
@@ -104,26 +135,40 @@ model Watch {
 
   orderItems OrderItem[]
 
-  @@index([isActive, collection])
+  @@index([isActive, displayOrder, collection])
 }
 
 model Order {
   id                      String      @id @default(cuid())
   orderNumber             String      @unique
+  razorpayOrderId         String?     @unique
   userId                  String
+  checkoutKey             String?
+  checkoutFingerprint     String?
   status                  OrderStatus @default(PENDING)
   totalPaise              Int
   shippingAddressSnapshot Json
+  courierName             String?
+  trackingNumber          String?
   notes                   String?
+  stockReservedAt         DateTime?
+  reservedUntil           DateTime?
+  stockReleasedAt         DateTime?
+  cancelRequestedAt       DateTime?
+  shippedAt               DateTime?
+  returnRestockedAt       DateTime?
   createdAt               DateTime    @default(now())
   updatedAt               DateTime    @updatedAt
 
   user     User        @relation(fields: [userId], references: [id], onDelete: Restrict)
   items    OrderItem[]
   payments Payment[]
+  refunds  Refund[]
 
+  @@unique([userId, checkoutKey])
   @@index([userId, createdAt])
   @@index([status])
+  @@index([status, reservedUntil])
 }
 
 model OrderItem {
@@ -145,12 +190,13 @@ model Payment {
   id                String        @id @default(cuid())
   orderId           String
   userId            String
-  razorpayOrderId   String        @unique
+  razorpayOrderId   String
   razorpayPaymentId String?       @unique
   razorpaySignature String?
   amountPaise       Int
   currency          String        @default("INR")
   status            PaymentStatus @default(CREATED)
+  isAcceptedCapture Boolean       @default(false)
   method            String?       // "upi" | "card" | "netbanking" | "wallet"
   paymentDetails    Json?         // Non-sensitive metadata (card last4, network, vpa bank)
   errorCode         String?
@@ -160,11 +206,69 @@ model Payment {
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
-  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  user  User  @relation(fields: [userId], references: [id], onDelete: Restrict)
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  refunds Refund[]
 
   @@index([orderId])
+  @@index([razorpayOrderId])
   @@index([userId, createdAt])
+}
+
+model Refund {
+  id               String   @id @default(cuid())
+  paymentId        String
+  orderId          String
+  razorpayRefundId String?  @unique
+  idempotencyKey   String   @unique
+  amountPaise      Int
+  status           String   @default("REQUESTED") // "REQUESTED" | "PENDING" | "PROCESSED" | "FAILED"
+  reason           String?
+  requestedBy      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId, status])
+  @@index([orderId])
+}
+
+model WebhookEvent {
+  id                String   @id @default(cuid())
+  eventId           String   @unique
+  eventType         String
+  status            String   @default("PROCESSED") // "PROCESSED" | "PARKED" | "FAILED_PERMANENT"
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+  payload           Json?
+  errorReason       String?
+  attempts          Int      @default(1)
+  processedAt       DateTime @default(now())
+
+  @@index([razorpayOrderId])
+  @@index([status, processedAt])
+}
+
+model OutboxJob {
+  id             String    @id @default(cuid())
+  type           String    // "AUTO_REFUND" | "ADMIN_REFUND" | "PAID_NOTIFICATION" | "OPS_ALERT"
+  idempotencyKey String    @unique
+  orderId        String?
+  payload        Json
+  status         String    @default("PENDING") // "PENDING" | "PROCESSING" | "COMPLETED" | "DEAD" | "RESOLVED"
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(5)
+  nextRunAt      DateTime  @default(now())
+  lockedUntil    DateTime?
+  lockedBy       String?
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, nextRunAt])
+  @@index([status, lockedUntil])
 }
 
 model AuditLog {

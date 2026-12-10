@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { verifyPassword, setSessionCookie } from "@/lib/auth";
+import { verifyPassword, setSessionCookie, normalizePhone } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export async function POST(req: Request) {
   try {
+    const ip = req.headers.get("x-forwarded-for") || "local";
+    const rl = checkRateLimit(`login:${ip}`, 10, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Too many login attempts. Try again in ${rl.retryAfterSec}s.` },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const identifier = String(body.identifier || body.email || "").trim();
     const password = String(body.password || "");
@@ -21,11 +31,10 @@ export async function POST(req: Request) {
         where: { email: identifier.toLowerCase() },
       });
     } else {
-      const digits = identifier.replace(/\D/g, "");
-      if (digits.length >= 10) {
-        const last10 = digits.slice(-10);
+      const normalized = normalizePhone(identifier);
+      if (normalized) {
         user = await prisma.user.findFirst({
-          where: { phone: { endsWith: last10 } },
+          where: { OR: [{ phone: normalized }, { phone: { endsWith: normalized } }] },
         });
       }
     }

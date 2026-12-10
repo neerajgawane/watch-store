@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { getSessionFast, requireUser } from "@/lib/auth";
+import {
+  getSessionFast,
+  normalizePhone,
+  requireUser,
+  setSessionCookie,
+} from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: Request) {
@@ -48,18 +53,35 @@ export async function PATCH(req: Request) {
     const session = await requireUser();
     const body = await req.json();
     const name = String(body.name || "").trim();
-    const phone = String(body.phone || "").trim();
+    const rawPhone = String(body.phone || "").trim();
+    const phone = rawPhone ? normalizePhone(rawPhone) : null;
 
     if (!name) {
       return NextResponse.json({ error: "Name is required." }, { status: 400 });
     }
+    if (rawPhone && !phone) {
+      return NextResponse.json(
+        { error: "Please enter a valid 10-digit mobile number." },
+        { status: 400 }
+      );
+    }
+
+    if (phone) {
+      const taken = await prisma.user.findFirst({
+        where: { phone, NOT: { id: session.userId } },
+        select: { id: true },
+      });
+      if (taken) {
+        return NextResponse.json(
+          { error: "This mobile number is already linked to another account." },
+          { status: 409 }
+        );
+      }
+    }
 
     const updated = await prisma.user.update({
       where: { id: session.userId },
-      data: {
-        name,
-        phone: phone || null,
-      },
+      data: { name, phone },
       select: {
         id: true,
         name: true,
@@ -70,6 +92,14 @@ export async function PATCH(req: Request) {
         createdAt: true,
         lastLoginAt: true,
       },
+    });
+
+    // Refresh JWT cookie so Navbar reflects updated name/role immediately
+    await setSessionCookie({
+      userId: updated.id,
+      email: updated.email,
+      name: updated.name,
+      role: updated.role,
     });
 
     return NextResponse.json({ user: updated });

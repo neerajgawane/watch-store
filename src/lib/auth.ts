@@ -5,10 +5,25 @@ import { prisma } from "@/lib/prisma";
 
 const SESSION_COOKIE = "chrono_session";
 
-function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.AUTH_SECRET || "dev-fallback-secret-change-in-production-32chars";
+export function getAuthSecretKey(): Uint8Array {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || secret === "replace-with-a-long-random-secret-key") {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("AUTH_SECRET environment variable must be configured in production.");
+    }
+    return new TextEncoder().encode("dev-only-insecure-secret-do-not-use-in-prod");
+  }
   return new TextEncoder().encode(secret);
+}
+
+export function normalizePhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length < 10) return "";
+  return digits.slice(-10);
+}
+
+export function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 export interface SessionPayload {
@@ -34,7 +49,7 @@ export async function createSessionToken(payload: SessionPayload): Promise<strin
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("7d")
-    .sign(getSecretKey());
+    .sign(getAuthSecretKey());
 }
 
 export async function setSessionCookie(payload: SessionPayload): Promise<void> {
@@ -60,7 +75,7 @@ export async function getSessionFast(): Promise<SessionPayload | null> {
     const token = cookieStore.get(SESSION_COOKIE)?.value;
     if (!token) return null;
 
-    const { payload } = await jwtVerify(token, getSecretKey());
+    const { payload } = await jwtVerify(token, getAuthSecretKey());
     if (!payload.userId || !payload.email || !payload.role) return null;
 
     return {
@@ -76,16 +91,11 @@ export async function getSessionFast(): Promise<SessionPayload | null> {
 
 export async function getSessionUser(): Promise<SessionPayload | null> {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get(SESSION_COOKIE)?.value;
-    if (!token) return null;
+    const fast = await getSessionFast();
+    if (!fast) return null;
 
-    const { payload } = await jwtVerify(token, getSecretKey());
-    if (!payload.userId || !payload.email || !payload.role) return null;
-
-    // Verify user still exists in DB (prevents stale token after DB reset)
     const dbUser = await prisma.user.findUnique({
-      where: { id: String(payload.userId) },
+      where: { id: fast.userId },
       select: { id: true, email: true, name: true, role: true },
     });
     if (!dbUser) return null;

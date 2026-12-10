@@ -11,6 +11,7 @@ interface WatchDetailProps {
     id: string;
     slug: string;
     name: string;
+    brand?: string;
     referenceNo: string | null;
     collection: string;
     description: string;
@@ -195,6 +196,7 @@ export function WatchDetailClient({ watch }: WatchDetailProps) {
         <div className="lg:col-span-5 flex flex-col justify-start lg:sticky lg:top-24 lg:self-start space-y-7">
           <div>
             <p className="text-[11px] uppercase tracking-[0.22em] text-[#6E6A67]">
+              {watch.brand ? `${watch.brand} · ` : ""}
               {watch.collection}
               {watch.referenceNo ? ` · Ref. ${watch.referenceNo}` : ""}
             </p>

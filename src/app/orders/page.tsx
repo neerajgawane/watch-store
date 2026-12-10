@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, LogOut } from "lucide-react";
 import { formatINR } from "@/lib/format";
+import { useCart } from "@/components/CartContext";
 
 interface PaymentRecord {
   id: string;
@@ -22,6 +23,8 @@ interface OrderRecord {
   orderNumber: string;
   status: string;
   totalPaise: number;
+  courierName: string | null;
+  trackingNumber: string | null;
   createdAt: string;
   shippingAddressSnapshot: {
     fullName: string;
@@ -45,6 +48,7 @@ function OrdersContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const successOrder = searchParams.get("success");
+  const { setOwnerId } = useCart();
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,6 +71,7 @@ function OrdersContent() {
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
+    setOwnerId(null);
     router.push("/");
     router.refresh();
   };
@@ -97,6 +102,14 @@ function OrdersContent() {
     );
   }
 
+  const confirmedOrder = successOrder
+    ? orders.find(
+        (o) =>
+          o.orderNumber === successOrder &&
+          ["PAID", "PROCESSING", "SHIPPED", "DELIVERED"].includes(o.status)
+      )
+    : null;
+
   return (
     <div className="max-w-[1000px] mx-auto px-5 md:px-10 py-12">
       <div className="flex items-end justify-between border-b border-[#E8E6E3] pb-6 mb-8">
@@ -118,12 +131,12 @@ function OrdersContent() {
         </button>
       </div>
 
-      {successOrder && (
+      {confirmedOrder && (
         <div className="mb-8 p-5 bg-[#F6F5F3] border border-[#19110B] flex items-center gap-3">
           <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
           <div className="text-sm">
             <p className="font-medium">
-              Thank you — Order {successOrder} is confirmed.
+              Thank you — Order {confirmedOrder.orderNumber} is confirmed.
             </p>
             <p className="text-xs text-[#6E6A67] mt-0.5">
               Your payment has been verified and recorded below.
@@ -196,6 +209,18 @@ function OrdersContent() {
                   </div>
                 ))}
               </div>
+
+              {(order.courierName || order.trackingNumber) && (
+                <div className="bg-[#F6F5F3] border border-[#E8E6E3] px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="uppercase tracking-[0.14em] text-[10px] text-[#6E6A67] font-medium">
+                    Shipment Tracking
+                  </span>
+                  <span className="text-[#19110B] font-medium">
+                    {order.courierName ? `${order.courierName} · ` : ""}
+                    {order.trackingNumber || ""}
+                  </span>
+                </div>
+              )}
 
               {/* Payment History */}
               <div className="bg-[#FAFAF9] p-4 text-xs space-y-2">

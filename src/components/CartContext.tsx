@@ -1,6 +1,12 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 export interface CartItem {
   watchId: string;
@@ -37,54 +43,108 @@ interface CartContextValue {
   closeWishlist: () => void;
   toggleWishlist: (item: WishlistItem) => void;
   isWishlisted: (watchId: string) => boolean;
+  setOwnerId: (userId: string | null) => void;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
 const STORAGE_KEY = "chrono_atelier_bag_v1";
 const WISHLIST_KEY = "chrono_atelier_wishlist_v1";
+const EMPTY_CART: CartItem[] = [];
+const EMPTY_WISHLIST: WishlistItem[] = [];
+
+function createLocalStorageStore<T>(keyPrefix: string, empty: T) {
+  let ownerKey = "guest";
+  let cachedRaw: string | null | undefined = undefined;
+  let cachedValue: T = empty;
+  const listeners = new Set<() => void>();
+
+  const getKey = () => `${keyPrefix}_${ownerKey}`;
+
+  const subscribe = (cb: () => void) => {
+    listeners.add(cb);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === getKey()) {
+        cachedRaw = undefined;
+        cb();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      listeners.delete(cb);
+      window.removeEventListener("storage", onStorage);
+    };
+  };
+
+  const getSnapshot = (): T => {
+    try {
+      const raw = localStorage.getItem(getKey());
+      if (raw !== cachedRaw) {
+        cachedRaw = raw;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          cachedValue = Array.isArray(parsed) ? (parsed as T) : empty;
+        } else {
+          cachedValue = empty;
+        }
+      }
+      return cachedValue;
+    } catch {
+      return empty;
+    }
+  };
+
+  const getServerSnapshot = (): T => empty;
+
+  const setValue = (updater: (prev: T) => T) => {
+    const next = updater(getSnapshot());
+    try {
+      const raw = JSON.stringify(next);
+      localStorage.setItem(getKey(), raw);
+      cachedRaw = raw;
+      cachedValue = next;
+    } catch {
+      // Ignore storage quota errors
+    }
+    listeners.forEach((cb) => cb());
+  };
+
+  const setOwner = (nextOwner: string) => {
+    if (nextOwner === ownerKey) return;
+    ownerKey = nextOwner;
+    cachedRaw = undefined;
+    listeners.forEach((cb) => cb());
+  };
+
+  return { subscribe, getSnapshot, getServerSnapshot, setValue, setOwner };
+}
+
+const cartStore = createLocalStorageStore<CartItem[]>(STORAGE_KEY, EMPTY_CART);
+const wishlistStore = createLocalStorageStore<WishlistItem[]>(
+  WISHLIST_KEY,
+  EMPTY_WISHLIST
+);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>([]);
-  const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
+  const items = useSyncExternalStore(
+    cartStore.subscribe,
+    cartStore.getSnapshot,
+    cartStore.getServerSnapshot
+  );
+  const wishlist = useSyncExternalStore(
+    wishlistStore.subscribe,
+    wishlistStore.getSnapshot,
+    wishlistStore.getServerSnapshot
+  );
+  const setItems = cartStore.setValue;
+  const setWishlist = wishlistStore.setValue;
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isWishlistOpen, setIsWishlistOpen] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setItems(parsed);
-      }
-      const rawWish = localStorage.getItem(WISHLIST_KEY);
-      if (rawWish) {
-        const parsedWish = JSON.parse(rawWish);
-        if (Array.isArray(parsedWish)) setWishlist(parsedWish);
-      }
-    } catch {
-      // Ignore invalid local storage
-    }
-    setHydrated(true);
+  const setOwnerId = useCallback((userId: string | null) => {
+    const next = userId || "guest";
+    cartStore.setOwner(next);
+    wishlistStore.setOwner(next);
   }, []);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [items, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(WISHLIST_KEY, JSON.stringify(wishlist));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [wishlist, hydrated]);
 
   const addItem = (item: Omit<CartItem, "quantity">, qty = 1) => {
     setItems((prev) => {
@@ -118,7 +178,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setItems((prev) => prev.filter((i) => i.watchId !== watchId));
   };
 
-  const clearCart = () => setItems([]);
+  const clearCart = () => setItems(() => []);
 
   const toggleWishlist = (item: WishlistItem) => {
     setWishlist((prev) => {
@@ -153,6 +213,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         closeWishlist: () => setIsWishlistOpen(false),
         toggleWishlist,
         isWishlisted,
+        setOwnerId,
       }}
     >
       {children}

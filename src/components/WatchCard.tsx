@@ -10,6 +10,7 @@ export interface WatchCardData {
   id: string;
   slug: string;
   name: string;
+  brand: string;
   collection: string;
   movement: string;
   dialSizeMm: number;
@@ -121,16 +122,23 @@ export function WatchCard({ watch }: { watch: WatchCardData }) {
 
       {/* LV-style clean white caption strip */}
       <div className="px-3 pt-3 pb-6 sm:px-4 sm:pb-7 bg-white">
-        {!soldOut && watch.stock <= 2 && (
-          <p className="text-[11px] text-[#6E6A67] mb-0.5 tracking-wide">
-            Limited Edition · {watch.stock} Left
-          </p>
-        )}
+        <div className="flex items-center justify-between gap-2 mb-0.5">
+          {watch.brand && (
+            <p className="text-[10px] uppercase tracking-[0.16em] text-[#8A8580]">
+              {watch.brand}
+            </p>
+          )}
+          {!soldOut && watch.stock <= 2 && (
+            <p className="text-[10px] text-[#6E6A67] tracking-wide">
+              {watch.stock} Left
+            </p>
+          )}
+        </div>
         <h3 className="text-[12px] sm:text-[13px] font-normal text-[#19110B] leading-snug line-clamp-2 group-hover:underline underline-offset-4">
           {watch.name}
         </h3>
         <p className="text-[12px] sm:text-[13px] text-[#6E6A67] mt-1 font-normal">
-          {formatINR(watch.pricePaise)}.00
+          {formatINR(watch.pricePaise)}
         </p>
       </div>
     </Link>

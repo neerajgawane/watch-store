@@ -22,9 +22,9 @@ A clean, Louis Vuitton–inspired minimalist watch store built with **Next.js (A
 2. **Push Schema & Seed Sample Watches + Admin User:**
    ```bash
    npx prisma db push
-   npx tsx prisma/seed.ts
+   SEED_ADMIN_PASSWORD="YourStrongPassword123!" npx tsx prisma/seed.ts
    ```
-   *(Default seeded admin: `admin@chronoatelier.in` / `Admin@1234` — change immediately in production!)*
+   *(Default seeded admin email: `admin@chronoatelier.in` — change password after first login!)*
 
 3. **Run Locally:**
    ```bash

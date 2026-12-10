@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/auth";
+import { getSessionUser, requireAdmin } from "@/lib/auth";
 
 export async function GET(
   _req: Request,
@@ -8,13 +8,24 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
+    const session = await getSessionUser();
+    const isAdmin = session?.role === "ADMIN";
+
     const watch = await prisma.watch.findFirst({
-      where: { OR: [{ id }, { slug: id }] },
+      where: {
+        OR: [{ id }, { slug: id }],
+        ...(isAdmin ? {} : { isActive: true }),
+      },
     });
     if (!watch) {
       return NextResponse.json({ error: "Watch not found" }, { status: 404 });
     }
-    return NextResponse.json({ watch });
+    return NextResponse.json({
+      watch: {
+        ...watch,
+        stock: Math.max(0, watch.physicalStock - watch.reservedStock),
+      },
+    });
   } catch (err) {
     console.error("GET /api/watches/[id] error:", err);
     return NextResponse.json({ error: "Failed to fetch watch" }, { status: 500 });
@@ -36,51 +47,159 @@ export async function PATCH(
     }
 
     const updateData: Record<string, unknown> = {};
-    if (body.name !== undefined) updateData.name = String(body.name).trim();
-    if (body.description !== undefined) updateData.description = String(body.description).trim();
+
+    if (body.name !== undefined) {
+      const name = String(body.name).trim();
+      if (!name) {
+        return NextResponse.json({ error: "Watch name cannot be empty." }, { status: 400 });
+      }
+      updateData.name = name;
+    }
+
+    if (body.brand !== undefined) {
+      const brand = String(body.brand).trim();
+      if (!brand) {
+        return NextResponse.json({ error: "Brand cannot be empty." }, { status: 400 });
+      }
+      updateData.brand = brand;
+    }
+
+    if (body.description !== undefined) {
+      const description = String(body.description).trim();
+      if (!description) {
+        return NextResponse.json({ error: "Description cannot be empty." }, { status: 400 });
+      }
+      updateData.description = description;
+    }
+
     if (body.priceRupees !== undefined) {
       const priceRupees = Number(body.priceRupees);
       if (!Number.isFinite(priceRupees) || priceRupees <= 0) {
-        return NextResponse.json({ error: "Invalid price" }, { status: 400 });
+        return NextResponse.json({ error: "Price must be a positive number." }, { status: 400 });
       }
       updateData.pricePaise = Math.round(priceRupees * 100);
     }
-    if (body.stock !== undefined) {
-      updateData.stock = Math.max(0, Math.floor(Number(body.stock)));
+
+    const requestedPhysical =
+      body.physicalStock !== undefined ? Number(body.physicalStock) : undefined;
+    const requestedAvailable =
+      body.stock !== undefined ? Number(body.stock) : undefined;
+    const requestedDelta =
+      body.stockDelta !== undefined ? Number(body.stockDelta) : undefined;
+
+    if (requestedPhysical !== undefined) {
+      if (!Number.isFinite(requestedPhysical) || requestedPhysical < 0 || !Number.isInteger(requestedPhysical)) {
+        return NextResponse.json({ error: "Physical stock must be a non-negative integer." }, { status: 400 });
+      }
     }
+    if (requestedAvailable !== undefined) {
+      if (!Number.isFinite(requestedAvailable) || requestedAvailable < 0 || !Number.isInteger(requestedAvailable)) {
+        return NextResponse.json({ error: "Available stock must be a non-negative integer." }, { status: 400 });
+      }
+    }
+    if (requestedDelta !== undefined) {
+      if (!Number.isFinite(requestedDelta) || !Number.isInteger(requestedDelta)) {
+        return NextResponse.json({ error: "Stock delta must be an integer." }, { status: 400 });
+      }
+    }
+
+    if (body.dialSizeMm !== undefined) {
+      const dialSizeMm = Number(body.dialSizeMm);
+      if (!Number.isFinite(dialSizeMm) || dialSizeMm <= 0) {
+        return NextResponse.json({ error: "Dial size must be a positive number." }, { status: 400 });
+      }
+      updateData.dialSizeMm = Math.round(dialSizeMm);
+    }
+
     if (body.isActive !== undefined) updateData.isActive = Boolean(body.isActive);
     if (body.isFeatured !== undefined) updateData.isFeatured = Boolean(body.isFeatured);
     if (body.movement !== undefined) updateData.movement = String(body.movement).trim();
     if (body.collection !== undefined) updateData.collection = String(body.collection).trim();
-    if (Array.isArray(body.images)) {
-      updateData.images = body.images.map((u: unknown) => String(u).trim()).filter(Boolean);
+    if (body.caseMaterial !== undefined) updateData.caseMaterial = String(body.caseMaterial).trim();
+    if (body.strapType !== undefined) updateData.strapType = String(body.strapType).trim();
+    if (body.waterResist !== undefined) updateData.waterResist = String(body.waterResist).trim();
+    if (body.referenceNo !== undefined) {
+      updateData.referenceNo = body.referenceNo ? String(body.referenceNo).trim() : null;
     }
 
-    const updated = await prisma.watch.update({
-      where: { id },
-      data: updateData,
+    if (body.displayOrder !== undefined) {
+      const displayOrder = Number(body.displayOrder);
+      if (!Number.isFinite(displayOrder)) {
+        return NextResponse.json({ error: "Invalid displayOrder." }, { status: 400 });
+      }
+      updateData.displayOrder = Math.round(displayOrder);
+    }
+
+    if (Array.isArray(body.images)) {
+      const cleaned = body.images.map((u: unknown) => String(u).trim()).filter(Boolean);
+      if (cleaned.length === 0) {
+        return NextResponse.json({ error: "At least one image URL is required." }, { status: 400 });
+      }
+      updateData.images = cleaned;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Watch" WHERE id = ${id} FOR UPDATE`;
+      const locked = await tx.watch.findUnique({ where: { id } });
+      if (!locked) throw new Error("NOT_FOUND");
+
+      if (requestedPhysical !== undefined) {
+        if (requestedPhysical < locked.reservedStock) {
+          throw new Error(`RESERVED_CONFLICT:${locked.reservedStock}`);
+        }
+        updateData.physicalStock = requestedPhysical;
+      } else if (requestedDelta !== undefined) {
+        const nextPhysical = locked.physicalStock + requestedDelta;
+        if (nextPhysical < locked.reservedStock) {
+          throw new Error(`RESERVED_CONFLICT:${locked.reservedStock}`);
+        }
+        updateData.physicalStock = nextPhysical;
+      } else if (requestedAvailable !== undefined) {
+        updateData.physicalStock = requestedAvailable + locked.reservedStock;
+      }
+
+      const row = await tx.watch.update({
+        where: { id },
+        data: updateData,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: admin.userId,
+          action: "WATCH_UPDATED",
+          entityType: "Watch",
+          entityId: id,
+          metadata: {
+            previousPricePaise: locked.pricePaise,
+            newPricePaise: row.pricePaise,
+            previousPhysicalStock: locked.physicalStock,
+            newPhysicalStock: row.physicalStock,
+            reservedStock: row.reservedStock,
+          },
+        },
+      });
+
+      return row;
     });
 
-    await prisma.auditLog.create({
-      data: {
-        actorId: admin.userId,
-        action: "WATCH_UPDATED",
-        entityType: "Watch",
-        entityId: id,
-        metadata: {
-          previousPricePaise: existing.pricePaise,
-          newPricePaise: updated.pricePaise,
-          previousStock: existing.stock,
-          newStock: updated.stock,
-        },
+    return NextResponse.json({
+      watch: {
+        ...updated,
+        stock: Math.max(0, updated.physicalStock - updated.reservedStock),
       },
     });
-
-    return NextResponse.json({ watch: updated });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
     if (msg === "UNAUTHORIZED") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     if (msg === "FORBIDDEN") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    if (msg === "NOT_FOUND") return NextResponse.json({ error: "Watch not found" }, { status: 404 });
+    if (msg.startsWith("RESERVED_CONFLICT:")) {
+      const reserved = msg.split(":")[1];
+      return NextResponse.json(
+        { error: `Physical stock cannot be less than ${reserved} currently reserved units.` },
+        { status: 409 }
+      );
+    }
     console.error("PATCH /api/watches/[id] error:", err);
     return NextResponse.json({ error: "Failed to update watch" }, { status: 500 });
   }
@@ -96,7 +215,6 @@ export async function DELETE(
 
     const orderCount = await prisma.orderItem.count({ where: { watchId: id } });
     if (orderCount > 0) {
-      // Never hard-delete watches referenced by historical orders
       const archived = await prisma.watch.update({
         where: { id },
         data: { isActive: false },

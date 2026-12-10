@@ -10,18 +10,19 @@ async function main() {
   });
 
   if (!existingAdmin) {
-    const passwordHash = await bcrypt.hash("Admin@1234", 12);
+    const seedPassword = process.env.SEED_ADMIN_PASSWORD || "ChangeMe@2026!";
+    const passwordHash = await bcrypt.hash(seedPassword, 12);
     await prisma.user.create({
       data: {
         name: "Store Owner",
         email: adminEmail,
-        phone: "+91 98765 43210",
+        phone: "9876543210",
         passwordHash,
         loginProvider: "email",
         role: "ADMIN",
       },
     });
-    console.log("Created admin user:", adminEmail, "(password: Admin@1234)");
+    console.log("Created admin user:", adminEmail);
   }
 
   const sampleWatches = [
@@ -33,7 +34,7 @@ async function main() {
       description:
         "Sculpted brushed stainless steel case with sunray deep navy dial, sapphire exhibition caseback, and 50-hour automatic caliber.",
       pricePaise: 14500000,
-      stock: 4,
+      physicalStock: 4,
       movement: "Automatic",
       caseMaterial: "Brushed 316L Steel",
       dialSizeMm: 40,
@@ -51,7 +52,7 @@ async function main() {
       description:
         "18k rose gold timepiece featuring a deep espresso brown sunburst dial, luminous indices, and integrated gold bracelet.",
       pricePaise: 21000000,
-      stock: 2,
+      physicalStock: 2,
       movement: "Automatic",
       caseMaterial: "18k Rose Gold Plated",
       dialSizeMm: 40,
@@ -69,7 +70,7 @@ async function main() {
       description:
         "Two-tone stainless steel and 18k rose gold timepiece featuring a champagne-silver dial and integrated bi-color bracelet.",
       pricePaise: 18500000,
-      stock: 3,
+      physicalStock: 3,
       movement: "Automatic",
       caseMaterial: "Steel & 18k Rose Gold",
       dialSizeMm: 40,
@@ -87,7 +88,7 @@ async function main() {
       description:
         "Brushed stainless steel timepiece featuring a sunray silver-grey dial, integrated bracelet, and exhibition sapphire caseback.",
       pricePaise: 13800000,
-      stock: 5,
+      physicalStock: 5,
       movement: "Automatic",
       caseMaterial: "Brushed 316L Steel",
       dialSizeMm: 40,
@@ -105,7 +106,7 @@ async function main() {
       description:
         "Precision chronograph movement housed in brushed stainless steel with domed sapphire crystal and 100m water resistance.",
       pricePaise: 17200000,
-      stock: 6,
+      physicalStock: 6,
       movement: "Chronograph",
       caseMaterial: "Brushed 316L Steel",
       dialSizeMm: 42,
@@ -123,7 +124,7 @@ async function main() {
       description:
         "Ultra-thin 6.8mm architectural dress timepiece powered by a high-accuracy Swiss quartz movement.",
       pricePaise: 6800000,
-      stock: 1,
+      physicalStock: 1,
       movement: "Quartz",
       caseMaterial: "Polished Stainless Steel",
       dialSizeMm: 38,
@@ -143,7 +144,7 @@ async function main() {
         collection: w.collection,
         description: w.description,
         pricePaise: w.pricePaise,
-        stock: w.stock,
+        physicalStock: w.physicalStock,
         movement: w.movement,
         caseMaterial: w.caseMaterial,
         dialSizeMm: w.dialSizeMm,

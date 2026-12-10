@@ -8,6 +8,7 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const movement = searchParams.get("movement");
     const collection = searchParams.get("collection");
+    const brand = searchParams.get("brand");
     const q = searchParams.get("q")?.trim();
     const sort = searchParams.get("sort");
     const includeInactive = searchParams.get("all") === "true";
@@ -26,9 +27,11 @@ export async function GET(req: Request) {
     if (!showAll) where.isActive = true;
     if (movement && movement !== "All") where.movement = movement;
     if (collection && collection !== "All") where.collection = collection;
+    if (brand && brand !== "All") where.brand = brand;
     if (q) {
       where.OR = [
         { name: { contains: q, mode: "insensitive" } },
+        { brand: { contains: q, mode: "insensitive" } },
         { description: { contains: q, mode: "insensitive" } },
         { referenceNo: { contains: q, mode: "insensitive" } },
       ];
@@ -36,12 +39,16 @@ export async function GET(req: Request) {
 
     const orderBy =
       sort === "price_asc"
-        ? { pricePaise: "asc" as const }
+        ? [{ pricePaise: "asc" as const }]
         : sort === "price_desc"
-        ? { pricePaise: "desc" as const }
-        : { createdAt: "desc" as const };
+        ? [{ pricePaise: "desc" as const }]
+        : [{ displayOrder: "asc" as const }, { createdAt: "desc" as const }];
 
-    const watches = await prisma.watch.findMany({ where, orderBy });
+    const dbWatches = await prisma.watch.findMany({ where, orderBy });
+    const watches = dbWatches.map((w) => ({
+      ...w,
+      stock: Math.max(0, w.physicalStock - w.reservedStock),
+    }));
     return NextResponse.json({ watches });
   } catch (err) {
     console.error("GET /api/watches error:", err);
@@ -60,7 +67,7 @@ export async function POST(req: Request) {
     const name = String(body.name || "").trim();
     const description = String(body.description || "").trim();
     const priceRupees = Number(body.priceRupees);
-    const stock = Number(body.stock ?? 1);
+    const stock = Number(body.physicalStock ?? body.stock ?? 1);
     const images: string[] = Array.isArray(body.images)
       ? body.images.map((u: unknown) => String(u).trim()).filter(Boolean)
       : [];
@@ -76,20 +83,26 @@ export async function POST(req: Request) {
     const slug = `${baseSlug}-${Date.now().toString(36)}`;
     const pricePaise = Math.round(priceRupees * 100);
 
+    const maxOrder = await prisma.watch.aggregate({ _max: { displayOrder: true } });
+    const nextOrder = (maxOrder._max.displayOrder ?? 0) + 1;
+
     const watch = await prisma.watch.create({
       data: {
         slug,
         name,
+        brand: String(body.brand || "RS Signature").trim(),
         referenceNo: body.referenceNo ? String(body.referenceNo).trim() : null,
-        collection: String(body.collection || "Signature").trim(),
+        collection: String(body.collection || "Gents").trim(),
         description,
         pricePaise,
-        stock: Math.max(0, Math.floor(stock)),
-        movement: String(body.movement || "Automatic").trim(),
+        physicalStock: Math.max(0, Math.floor(stock)),
+        reservedStock: 0,
+        movement: String(body.movement || "Quartz").trim(),
         caseMaterial: String(body.caseMaterial || "Stainless Steel").trim(),
         dialSizeMm: Number(body.dialSizeMm || 40),
         strapType: String(body.strapType || "Leather").trim(),
         waterResist: String(body.waterResist || "50m").trim(),
+        displayOrder: body.displayOrder !== undefined ? Number(body.displayOrder) : nextOrder,
         images:
           images.length > 0
             ? images
@@ -107,11 +120,24 @@ export async function POST(req: Request) {
         action: "WATCH_CREATED",
         entityType: "Watch",
         entityId: watch.id,
-        metadata: { name: watch.name, pricePaise: watch.pricePaise, stock: watch.stock },
+        metadata: {
+          name: watch.name,
+          pricePaise: watch.pricePaise,
+          physicalStock: watch.physicalStock,
+          reservedStock: watch.reservedStock,
+        },
       },
     });
 
-    return NextResponse.json({ watch }, { status: 201 });
+    return NextResponse.json(
+      {
+        watch: {
+          ...watch,
+          stock: Math.max(0, watch.physicalStock - watch.reservedStock),
+        },
+      },
+      { status: 201 }
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
     if (msg === "UNAUTHORIZED") {

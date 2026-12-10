@@ -1,24 +1,40 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { hashPassword } from "@/lib/auth";
+import { hashPassword, isValidEmail, normalizePhone } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export async function POST(req: Request) {
   try {
+    const ip = req.headers.get("x-forwarded-for") || "local";
+    const rl = checkRateLimit(`register:${ip}`, 8, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Too many attempts. Try again in ${rl.retryAfterSec}s.` },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const name = String(body.name || "").trim();
     const email = String(body.email || "").trim().toLowerCase();
-    const rawPhone = String(body.phone || "").trim();
-    const phoneDigits = rawPhone.replace(/\D/g, "");
+    const phone = normalizePhone(String(body.phone || ""));
     const password = String(body.password || "");
 
-    if (!name || !email || !email.includes("@") || password.length < 6) {
+    if (!name || !isValidEmail(email)) {
       return NextResponse.json(
-        { error: "Name, valid email, and password (min 6 chars) are required." },
+        { error: "Valid name and email address are required." },
         { status: 400 }
       );
     }
 
-    if (phoneDigits.length < 10) {
+    if (password.length < 8) {
+      return NextResponse.json(
+        { error: "Password must be at least 8 characters." },
+        { status: 400 }
+      );
+    }
+
+    if (!phone) {
       return NextResponse.json(
         { error: "Please enter a valid 10-digit mobile number." },
         { status: 400 }
@@ -33,9 +49,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const last10 = phoneDigits.slice(-10);
     const existingPhone = await prisma.user.findFirst({
-      where: { phone: { endsWith: last10 } },
+      where: { phone },
     });
     if (existingPhone) {
       return NextResponse.json(
@@ -49,7 +64,7 @@ export async function POST(req: Request) {
       data: {
         name,
         email,
-        phone: rawPhone,
+        phone,
         passwordHash,
         loginProvider: "email",
         role: "CUSTOMER",

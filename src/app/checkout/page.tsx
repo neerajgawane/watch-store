@@ -133,20 +133,27 @@ export default function CheckoutPage() {
           razorpay_signature: string;
         }) => {
           // 3. Verify HMAC signature on server
-          const verifyRes = await fetch("/api/checkout/verify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(response),
-          });
-          const verifyData = await verifyRes.json();
+          try {
+            const verifyRes = await fetch("/api/checkout/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(response),
+            });
+            const verifyData = await verifyRes.json().catch(() => ({}));
 
-          if (verifyRes.ok && verifyData.verified) {
-            clearCart();
-            router.push(`/orders?success=${verifyData.orderNumber}`);
-          } else {
+            if (verifyRes.ok && verifyData.verified) {
+              clearCart();
+              router.push(`/orders?success=${verifyData.orderNumber}`);
+            } else {
+              setError(
+                verifyData.error ||
+                  "Payment verification is pending. Please check My Orders."
+              );
+              setSubmitting(false);
+            }
+          } catch {
             setError(
-              verifyData.error ||
-                "Payment verification is pending. Please check My Orders."
+              "Network error while verifying payment. Please check My Orders before retrying."
             );
             setSubmitting(false);
           }

@@ -25,6 +25,13 @@ interface AuthUser {
   role: "CUSTOMER" | "ADMIN";
 }
 
+interface NavCategory {
+  id: string;
+  name: string;
+  slug: string;
+  brands: string[];
+}
+
 export function Navbar({ storeName }: { storeName: string }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -42,19 +49,39 @@ export function Navbar({ storeName }: { storeName: string }) {
     openWishlist,
     closeWishlist,
     toggleWishlist,
+    setOwnerId,
   } = useCart();
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
+  const [navHierarchy, setNavHierarchy] = useState<NavCategory[]>([]);
+  const [expandedCat, setExpandedCat] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/auth/me")
       .then((r) => r.json())
-      .then((d) => setUser(d.user || null))
+      .then((d) => {
+        setUser(d.user || null);
+        setOwnerId(d.user?.id || null);
+      })
       .catch(() => {});
-  }, [pathname]);
+  }, [pathname, setOwnerId]);
+
+  useEffect(() => {
+    fetch("/api/nav")
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.hierarchy)) {
+          setNavHierarchy(d.hierarchy);
+          if (d.hierarchy.length > 0) {
+            setExpandedCat((prev) => prev ?? d.hierarchy[0].id);
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,25 +255,64 @@ export function Navbar({ storeName }: { storeName: string }) {
                 <X className="w-5 h-5 stroke-[1.5]" />
               </button>
             </div>
-            <nav className="flex flex-col gap-4 py-6 text-sm overflow-y-auto flex-1">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-[#6E6A67]">
-                Collections
-              </p>
-              <Link href="/" onClick={() => setMenuOpen(false)} className="hover:underline font-medium">
-                All Timepieces
+            <nav className="flex flex-col py-4 text-sm overflow-y-auto flex-1">
+              <Link
+                href="/"
+                onClick={() => setMenuOpen(false)}
+                className="py-3.5 border-b border-[#E8E6E3] uppercase tracking-[0.14em] font-medium text-sm hover:opacity-70"
+              >
+                All Products
               </Link>
-              {["Men's", "Women's"].map((cat) => (
-                <Link
-                  key={cat}
-                  href={`/?category=${encodeURIComponent(cat)}`}
-                  onClick={() => setMenuOpen(false)}
-                  className="text-[#4A4643] hover:text-[#19110B] hover:underline pl-2"
-                >
-                  {cat}
-                </Link>
-              ))}
 
-              <p className="text-[10px] uppercase tracking-[0.2em] text-[#6E6A67] pt-4 border-t border-[#F0EEEB]">
+              {navHierarchy.map((cat) => {
+                const isOpen = expandedCat === cat.id;
+                return (
+                  <div key={cat.id} className="border-b border-[#E8E6E3]">
+                    <div className="flex items-center justify-between py-3.5">
+                      <Link
+                        href={`/?category=${encodeURIComponent(cat.name)}`}
+                        onClick={() => setMenuOpen(false)}
+                        className="uppercase tracking-[0.12em] text-sm font-normal hover:underline flex-1"
+                      >
+                        {cat.name}
+                      </Link>
+                      {cat.brands.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedCat(isOpen ? null : cat.id)
+                          }
+                          className="p-1 text-[#6E6A67] hover:text-[#19110B] cursor-pointer"
+                          aria-label={`Toggle ${cat.name} brands`}
+                        >
+                          {isOpen ? (
+                            <Minus className="w-4 h-4" />
+                          ) : (
+                            <Plus className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {isOpen && cat.brands.length > 0 && (
+                      <div className="pb-3 pl-2 flex flex-col gap-2">
+                        {cat.brands.map((brandName) => (
+                          <Link
+                            key={brandName}
+                            href={`/?category=${encodeURIComponent(cat.name)}&brand=${encodeURIComponent(brandName)}`}
+                            onClick={() => setMenuOpen(false)}
+                            className="text-xs uppercase tracking-[0.14em] text-[#4A4643] hover:text-[#19110B] hover:underline py-0.5"
+                          >
+                            {brandName}
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              <p className="text-[10px] uppercase tracking-[0.2em] text-[#6E6A67] pt-5 pb-2">
                 Client Services
               </p>
               <button
@@ -255,21 +321,21 @@ export function Navbar({ storeName }: { storeName: string }) {
                   setMenuOpen(false);
                   openWishlist();
                 }}
-                className="text-left hover:underline cursor-pointer"
+                className="text-left py-1.5 hover:underline cursor-pointer"
               >
                 Wishlist ({wishlist.length})
               </button>
-              <Link href="/orders" onClick={() => setMenuOpen(false)} className="hover:underline">
+              <Link href="/orders" onClick={() => setMenuOpen(false)} className="py-1.5 hover:underline">
                 My Orders &amp; Receipts
               </Link>
-              <Link href={user ? "/profile" : "/login"} onClick={() => setMenuOpen(false)} className="hover:underline">
+              <Link href={user ? "/profile" : "/login"} onClick={() => setMenuOpen(false)} className="py-1.5 hover:underline">
                 {user ? `My Profile (${user.name})` : "Sign In / Register"}
               </Link>
               {user?.role === "ADMIN" && (
                 <Link
                   href="/admin"
                   onClick={() => setMenuOpen(false)}
-                  className="text-amber-800 font-medium hover:underline"
+                  className="py-1.5 text-amber-800 font-medium hover:underline"
                 >
                   Admin Console
                 </Link>
@@ -277,7 +343,7 @@ export function Navbar({ storeName }: { storeName: string }) {
               <Link
                 href="/policies/shipping-refund"
                 onClick={() => setMenuOpen(false)}
-                className="text-[#6E6A67] hover:underline pt-4 border-t border-[#F0EEEB]"
+                className="text-[#6E6A67] hover:underline pt-4 mt-2 border-t border-[#F0EEEB]"
               >
                 Shipping &amp; Refunds
               </Link>

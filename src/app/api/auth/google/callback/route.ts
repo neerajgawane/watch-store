@@ -51,8 +51,9 @@ export async function GET(req: Request) {
     const profile = await userInfoRes.json();
     const email = String(profile.email || "").toLowerCase();
     const name = String(profile.name || email.split("@")[0] || "Client");
+    const isVerified = profile.verified_email === true;
 
-    if (!email) {
+    if (!email || !isVerified) {
       return NextResponse.redirect(`${appUrl}/login?error=google_auth_failed`);
     }
 
